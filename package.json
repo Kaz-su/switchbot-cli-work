@@ -5,6 +5,8 @@
   "main": "index.js",
   "scripts": {
     "devices:list": "node scripts/get-meters.js",
+    "poll": "node scripts/poll-meters.js",
+    "build:pages": "node scripts/build-pages-data.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

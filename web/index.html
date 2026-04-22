@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>SwitchBot Sensors</title>
+  <style>
+    body { font-family: sans-serif; margin: 24px; }
+    table { border-collapse: collapse; width: 100%; margin-bottom: 24px; }
+    th, td { border: 1px solid #ccc; padding: 8px; text-align: left; }
+    .warn { background: #fff3cd; }
+    .bad { background: #f8d7da; }
+    pre { background: #f6f6f6; padding: 12px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1>SwitchBot Sensors</h1>
+  <p id="updatedAt">loading...</p>
+
+  <table id="latestTable">
+    <thead>
+      <tr>
+        <th>センサ名</th>
+        <th>温度</th>
+        <th>湿度</th>
+        <th>電池</th>
+        <th>取得時刻</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <h2>最近の履歴（JSONL先頭ではなく末尾20件）</h2>
+  <pre id="historyPreview"></pre>
+
+  <script>
+    async function loadLatest() {
+      const res = await fetch('./latest.json', { cache: 'no-store' });
+      return res.json();
+    }
+
+    async function loadHistory() {
+      const res = await fetch('./history.jsonl', { cache: 'no-store' });
+      return res.text();
+    }
+
+    function rowClass(item) {
+      if (item.battery != null && item.battery < 20) return 'bad';
+      if (item.humidity != null && item.humidity >= 65) return 'warn';
+      return '';
+    }
+
+    async function main() {
+      const [latest, historyText] = await Promise.all([loadLatest(), loadHistory()]);
+
+      const tbody = document.querySelector('#latestTable tbody');
+      tbody.innerHTML = '';
+
+      latest
+        .slice()
+        .sort((a, b) => a.device_name.localeCompare(b.device_name, 'ja'))
+        .forEach(item => {
+          const tr = document.createElement('tr');
+          tr.className = rowClass(item);
+          tr.innerHTML = `
+            <td>${item.device_name}</td>
+            <td>${item.temperature ?? '-'}</td>
+            <td>${item.humidity ?? '-'}</td>
+            <td>${item.battery ?? '-'}</td>
+            <td>${item.polled_at}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+
+      const updated = latest[0]?.polled_at ?? '-';
+      document.querySelector('#updatedAt').textContent = `latest: ${updated}`;
+
+      const lines = historyText.trim().split('\n').filter(Boolean);
+      document.querySelector('#historyPreview').textContent =
+        lines.slice(-20).join('\n');
+    }
+
+    main().catch(err => {
+      document.body.insertAdjacentHTML('beforeend', `<p>error: ${err.message}</p>`);
+      console.error(err);
+    });
+  </script>
+</body>
+</html>
