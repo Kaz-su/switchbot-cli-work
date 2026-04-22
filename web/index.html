@@ -4,43 +4,151 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>SwitchBot Sensors</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
-    body { font-family: sans-serif; margin: 24px; }
-    table { border-collapse: collapse; width: 100%; margin-bottom: 24px; }
-    th, td { border: 1px solid #ccc; padding: 8px; text-align: left; }
-    .warn { background: #fff3cd; }
-    .bad { background: #f8d7da; }
-    pre { background: #f6f6f6; padding: 12px; overflow: auto; }
+    body {
+      font-family: sans-serif;
+      margin: 24px;
+      line-height: 1.5;
+    }
+
+    h1, h2 {
+      margin-top: 0;
+    }
+
+    .meta {
+      margin-bottom: 16px;
+      color: #555;
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .card {
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      padding: 12px;
+      background: #fff;
+    }
+
+    .card.warn {
+      background: #fff3cd;
+    }
+
+    .card.bad {
+      background: #f8d7da;
+    }
+
+    .card h3 {
+      margin: 0 0 8px 0;
+      font-size: 18px;
+    }
+
+    .value {
+      font-size: 24px;
+      font-weight: bold;
+    }
+
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      margin-bottom: 24px;
+    }
+
+    th, td {
+      border: 1px solid #ccc;
+      padding: 8px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .warn {
+      background: #fff3cd;
+    }
+
+    .bad {
+      background: #f8d7da;
+    }
+
+    .chart-wrap {
+      margin-bottom: 32px;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 12px;
+      background: #fff;
+    }
+
+    .chart-wrap h3 {
+      margin-top: 0;
+      margin-bottom: 12px;
+    }
+
+    canvas {
+      max-width: 100%;
+      height: 320px !important;
+    }
+
+    pre {
+      background: #f6f6f6;
+      padding: 12px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
   </style>
 </head>
 <body>
   <h1>SwitchBot Sensors</h1>
-  <p id="updatedAt">loading...</p>
+  <p id="updatedAt" class="meta">loading...</p>
+  <p class="meta">このページは 1 分ごとに自動リロードします。</p>
 
-  <table id="latestTable">
-    <thead>
-      <tr>
-        <th>センサ名</th>
-        <th>温度</th>
-        <th>湿度</th>
-        <th>電池</th>
-        <th>取得時刻</th>
-      </tr>
-    </thead>
-    <tbody></tbody>
-  </table>
+  <section>
+    <h2>最新値カード</h2>
+    <div id="cards" class="cards"></div>
+  </section>
 
-  <h2>最近の履歴（JSONL先頭ではなく末尾20件）</h2>
-  <pre id="historyPreview"></pre>
+  <section>
+    <h2>最新値一覧</h2>
+    <table id="latestTable">
+      <thead>
+        <tr>
+          <th>センサ名</th>
+          <th>温度</th>
+          <th>湿度</th>
+          <th>電池</th>
+          <th>取得時刻</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>グラフ</h2>
+    <div id="charts"></div>
+  </section>
+
+  <section>
+    <h2>最近の履歴（末尾20件）</h2>
+    <pre id="historyPreview"></pre>
+  </section>
 
   <script>
+    const chartInstances = [];
+
     async function loadLatest() {
       const res = await fetch('./latest.json', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`latest.json fetch failed: ${res.status}`);
       return res.json();
     }
 
     async function loadHistory() {
       const res = await fetch('./history.jsonl', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`history.jsonl fetch failed: ${res.status}`);
       return res.text();
     }
 
@@ -50,9 +158,51 @@
       return '';
     }
 
-    async function main() {
-      const [latest, historyText] = await Promise.all([loadLatest(), loadHistory()]);
+    function escapeHtml(value) {
+      return String(value)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+    }
 
+    function formatDateTime(iso) {
+      if (!iso) return '-';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso;
+      return d.toLocaleString('ja-JP', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+    }
+
+    function buildCards(latest) {
+      const cards = document.querySelector('#cards');
+      cards.innerHTML = '';
+
+      latest
+        .slice()
+        .sort((a, b) => a.device_name.localeCompare(b.device_name, 'ja'))
+        .forEach(item => {
+          const div = document.createElement('div');
+          div.className = `card ${rowClass(item)}`;
+          div.innerHTML = `
+            <h3>${escapeHtml(item.device_name)}</h3>
+            <div>温度: <span class="value">${item.temperature ?? '-'}</span> ℃</div>
+            <div>湿度: <span class="value">${item.humidity ?? '-'}</span> %</div>
+            <div>電池: ${item.battery ?? '-'} %</div>
+            <div>取得: ${escapeHtml(formatDateTime(item.polled_at))}</div>
+          `;
+          cards.appendChild(div);
+        });
+    }
+
+    function buildTable(latest) {
       const tbody = document.querySelector('#latestTable tbody');
       tbody.innerHTML = '';
 
@@ -63,27 +213,186 @@
           const tr = document.createElement('tr');
           tr.className = rowClass(item);
           tr.innerHTML = `
-            <td>${item.device_name}</td>
+            <td>${escapeHtml(item.device_name)}</td>
             <td>${item.temperature ?? '-'}</td>
             <td>${item.humidity ?? '-'}</td>
             <td>${item.battery ?? '-'}</td>
-            <td>${item.polled_at}</td>
+            <td>${escapeHtml(formatDateTime(item.polled_at))}</td>
           `;
           tbody.appendChild(tr);
         });
 
-      const updated = latest[0]?.polled_at ?? '-';
-      document.querySelector('#updatedAt').textContent = `latest: ${updated}`;
+      const newest = latest
+        .map(x => x.polled_at)
+        .filter(Boolean)
+        .sort()
+        .at(-1);
 
+      document.querySelector('#updatedAt').textContent =
+        `latest: ${formatDateTime(newest)}`;
+    }
+
+    function parseHistory(historyText) {
+      return historyText
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map(line => {
+          try {
+            return JSON.parse(line);
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean);
+    }
+
+    function groupByDevice(rows) {
+      const map = new Map();
+
+      for (const row of rows) {
+        const key = row.device_id || row.device_name;
+        if (!map.has(key)) {
+          map.set(key, {
+            device_id: row.device_id,
+            device_name: row.device_name,
+            rows: []
+          });
+        }
+        map.get(key).rows.push(row);
+      }
+
+      for (const entry of map.values()) {
+        entry.rows.sort((a, b) => new Date(a.polled_at) - new Date(b.polled_at));
+      }
+
+      return Array.from(map.values()).sort((a, b) =>
+        a.device_name.localeCompare(b.device_name, 'ja')
+      );
+    }
+
+    function destroyCharts() {
+      for (const chart of chartInstances) chart.destroy();
+      chartInstances.length = 0;
+    }
+
+    function buildCharts(historyRows) {
+      destroyCharts();
+
+      const grouped = groupByDevice(historyRows);
+      const charts = document.querySelector('#charts');
+      charts.innerHTML = '';
+
+      for (const device of grouped) {
+        const wrap = document.createElement('div');
+        wrap.className = 'chart-wrap';
+
+        const title = document.createElement('h3');
+        title.textContent = device.device_name;
+        wrap.appendChild(title);
+
+        const canvas = document.createElement('canvas');
+        wrap.appendChild(canvas);
+        charts.appendChild(wrap);
+
+        const labels = device.rows.map(r => formatDateTime(r.polled_at));
+        const temperatureData = device.rows.map(r => r.temperature);
+        const humidityData = device.rows.map(r => r.humidity);
+
+        const chart = new Chart(canvas, {
+          type: 'line',
+          data: {
+            labels,
+            datasets: [
+              {
+                label: '温度 (℃)',
+                data: temperatureData,
+                yAxisID: 'yTemp',
+                tension: 0.2,
+                pointRadius: 1
+              },
+              {
+                label: '湿度 (%)',
+                data: humidityData,
+                yAxisID: 'yHum',
+                tension: 0.2,
+                pointRadius: 1
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: {
+              mode: 'index',
+              intersect: false
+            },
+            scales: {
+              yTemp: {
+                type: 'linear',
+                position: 'left',
+                title: {
+                  display: true,
+                  text: '温度 (℃)'
+                }
+              },
+              yHum: {
+                type: 'linear',
+                position: 'right',
+                min: 0,
+                max: 100,
+                grid: {
+                  drawOnChartArea: false
+                },
+                title: {
+                  display: true,
+                  text: '湿度 (%)'
+                }
+              },
+              x: {
+                ticks: {
+                  maxTicksLimit: 12
+                }
+              }
+            }
+          }
+        });
+
+        chartInstances.push(chart);
+      }
+    }
+
+    function buildHistoryPreview(historyText) {
       const lines = historyText.trim().split('\n').filter(Boolean);
       document.querySelector('#historyPreview').textContent =
         lines.slice(-20).join('\n');
     }
 
+    async function main() {
+      const [latest, historyText] = await Promise.all([
+        loadLatest(),
+        loadHistory()
+      ]);
+
+      buildCards(latest);
+      buildTable(latest);
+
+      const historyRows = parseHistory(historyText);
+      buildCharts(historyRows);
+      buildHistoryPreview(historyText);
+    }
+
     main().catch(err => {
-      document.body.insertAdjacentHTML('beforeend', `<p>error: ${err.message}</p>`);
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        `<p>error: ${escapeHtml(err.message)}</p>`
+      );
       console.error(err);
     });
+
+    setTimeout(() => {
+      location.reload();
+    }, 60 * 1000);
   </script>
 </body>
 </html>
